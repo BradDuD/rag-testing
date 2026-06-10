@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>rag-app</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #111827;
+      --muted: #94a3b8;
+      --text: #e5e7eb;
+      --accent: #38bdf8;
+      --border: #1f2937;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: linear-gradient(180deg, #020617 0%, #0f172a 100%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: grid;
+      gap: 20px;
+      grid-template-columns: 1fr;
+    }
+    .hero, .panel {
+      background: rgba(17, 24, 39, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 22px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+    }
+    h1 { margin: 0 0 8px; font-size: 2rem; }
+    p { color: var(--muted); line-height: 1.55; }
+    .grid {
+      display: grid;
+      gap: 20px;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    }
+    .dropzone {
+      border: 1.5px dashed #334155;
+      border-radius: 16px;
+      padding: 18px;
+      background: rgba(15, 23, 42, 0.7);
+    }
+    input[type="file"], input[type="text"], textarea {
+      width: 100%;
+      margin-top: 10px;
+      border: 1px solid #334155;
+      background: #0b1220;
+      color: var(--text);
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 14px;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    button {
+      margin-top: 12px;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 16px;
+      background: var(--accent);
+      color: #082f49;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status, .answer, .sources {
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid #1e293b;
+      white-space: pre-wrap;
+    }
+    .muted { color: var(--muted); }
+    .sources article {
+      border-top: 1px solid #1e293b;
+      padding-top: 12px;
+      margin-top: 12px;
+    }
+    .pill {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12);
+      color: #7dd3fc;
+      font-size: 12px;
+      margin-right: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <section class="hero">
+      <h1>rag-app</h1>
+      <p>
+        Sube un PDF simple, indexa su contenido con embeddings y FAISS, y haz preguntas sobre el texto recuperado.
+      </p>
+      <div class="status" id="health">Cargando estado del backend...</div>
+    </section>
+
+    <section class="grid">
+      <div class="panel">
+        <h2>1. Subir PDF</h2>
+        <div class="dropzone">
+          <input type="file" id="pdfFile" accept="application/pdf" />
+          <button id="uploadBtn">Procesar PDF</button>
+        </div>
+        <div class="status" id="uploadStatus">Esperando un archivo...</div>
+      </div>
+
+      <div class="panel">
+        <h2>2. Preguntar al PDF</h2>
+        <label for="question">Pregunta</label>
+        <textarea id="question" placeholder="¿De qué trata el documento?"></textarea>
+        <button id="askBtn">Preguntar</button>
+        <div class="answer" id="answer">La respuesta aparecerá aquí.</div>
+        <div class="sources" id="sources"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const apiBase = "";
+    const healthBox = document.getElementById('health');
+    const uploadStatus = document.getElementById('uploadStatus');
+    const answerBox = document.getElementById('answer');
+    const sourcesBox = document.getElementById('sources');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const askBtn = document.getElementById('askBtn');
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch(`${apiBase}/health`);
+        const data = await res.json();
+        healthBox.textContent = `Backend listo · Documentos: ${data.documents} · Fragmentos: ${data.chunks}`;
+      } catch (err) {
+        healthBox.textContent = 'No se pudo conectar con el backend.';
+      }
+    }
+
+    uploadBtn.addEventListener('click', async () => {
+      const fileInput = document.getElementById('pdfFile');
+      if (!fileInput.files.length) {
+        uploadStatus.textContent = 'Selecciona primero un PDF.';
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('file', fileInput.files[0]);
+      uploadBtn.disabled = true;
+      uploadStatus.textContent = 'Procesando PDF...';
+
+      try {
+        const res = await fetch(`${apiBase}/upload_pdf`, { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error al subir el PDF');
+        uploadStatus.textContent = `${data.message} · Chunks: ${data.chunks} · Documentos: ${data.documents}`;
+        await refreshHealth();
+      } catch (err) {
+        uploadStatus.textContent = err.message;
+      } finally {
+        uploadBtn.disabled = false;
+      }
+    });
+
+    askBtn.addEventListener('click', async () => {
+      const question = document.getElementById('question').value.trim();
+      if (!question) {
+        answerBox.textContent = 'Escribe una pregunta.';
+        return;
+      }
+
+      askBtn.disabled = true;
+      answerBox.textContent = 'Generando respuesta...';
+      sourcesBox.innerHTML = '';
+
+      try {
+        const res = await fetch(`${apiBase}/ask`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question, top_k: 4 })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error al responder');
+
+        answerBox.textContent = data.answer;
+        if (data.sources && data.sources.length) {
+          sourcesBox.innerHTML = '<div class="muted">Fragmentos recuperados</div>' + data.sources.map((s, index) => `
+            <article>
+              <div><span class="pill">#${index + 1}</span><span class="pill">${s.document_name}</span><span class="pill">score ${s.score.toFixed(4)}</span></div>
+              <p>${s.text}</p>
+            </article>
+          `).join('');
+        }
+      } catch (err) {
+        answerBox.textContent = err.message;
+      } finally {
+        askBtn.disabled = false;
+      }
+    });
+
+    refreshHealth();
+  </script>
+</body>
+</html>
